@@ -1,7 +1,28 @@
+from decimal import Decimal
+
 from rest_framework import serializers
 
 from . import services
 from .models import FoodItem, FoodNutrientValue, MealEntry, NutrientType
+
+
+class ExternalFoodItemImportSerializer(serializers.Serializer):
+    """Validates one selected Open Food Facts search result before it's
+    cached into the user's own `FoodItem` table — shaped identically to a
+    `FoodItem`'s writable macro fields, since `openfoodfacts.search_products`
+    already normalizes its results to this exact shape."""
+
+    external_id = serializers.CharField(max_length=100)
+    name = serializers.CharField(max_length=255)
+    brand = serializers.CharField(max_length=255, allow_blank=True, required=False, default="")
+    calories_per_100g = serializers.DecimalField(
+        max_digits=6, decimal_places=2, min_value=Decimal(0)
+    )
+    protein_per_100g = serializers.DecimalField(
+        max_digits=6, decimal_places=2, min_value=Decimal(0)
+    )
+    fat_per_100g = serializers.DecimalField(max_digits=6, decimal_places=2, min_value=Decimal(0))
+    carbs_per_100g = serializers.DecimalField(max_digits=6, decimal_places=2, min_value=Decimal(0))
 
 
 class NutrientTypeSerializer(serializers.ModelSerializer):

@@ -14,6 +14,7 @@ dependencies = [
     "granian[reload]>=1.4,<2.0",
     "django-storages[s3]>=1.14,<1.15",
     "python-dateutil>=2.9,<3.0",
+    "requests>=2.34.2",
 ]
 
 [dependency-groups]

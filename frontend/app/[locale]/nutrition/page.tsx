@@ -7,6 +7,7 @@ import { useEffect, useState } from "react";
 
 import { useAuth } from "@/components/auth-provider";
 import { DeleteFoodItemButton } from "@/components/nutrition/delete-food-item-button";
+import { ExternalFoodSearchDialog } from "@/components/nutrition/external-food-search-dialog";
 import { FoodItemDialog } from "@/components/nutrition/food-item-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -42,7 +43,10 @@ export default function NutritionPage() {
           <h1 className="text-xl font-semibold tracking-tight">{t("title")}</h1>
           <p className="text-sm text-muted-foreground">{t("description")}</p>
         </div>
-        <FoodItemDialog />
+        <div className="flex gap-2">
+          <ExternalFoodSearchDialog />
+          <FoodItemDialog />
+        </div>
       </div>
 
       <Input

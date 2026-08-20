@@ -18,7 +18,7 @@ from django.utils import timezone
 
 from apps.metrics.models import MetricEntry, MetricType
 
-from .models import FoodItem, FoodNutrientValue, MealEntry
+from .models import FoodItem, FoodNutrientValue, FoodSource, MealEntry
 
 # key -> MetricType.name of the materialized daily-total metric. Looked up by
 # name (not a hardcoded id) so this app never depends on apps.metrics
@@ -32,6 +32,46 @@ DAILY_METRIC_NAMES: dict[str, str] = {
     "fat": "Жиры (день)",
     "carbs": "Углеводы (день)",
 }
+
+
+def import_external_food_item(
+    *,
+    user,
+    external_id: str,
+    name: str,
+    brand: str,
+    calories_per_100g,
+    protein_per_100g,
+    fat_per_100g,
+    carbs_per_100g,
+) -> FoodItem:
+    """Caches a selected Open Food Facts search result into `user`'s own
+    `FoodItem` table (`source=external`, `is_verified=False` until the user
+    edits it — per CLAUDE.md's "Data source: hybrid" decision). Idempotent
+    per (user, external_id): re-importing the same product returns the
+    already-cached row instead of creating a duplicate, since a user
+    selecting the same search result twice means "use that item," not "add
+    it again." No nutrient values are attached — Open Food Facts's search
+    response only carries the four macros, not arbitrary micronutrients; the
+    user can add those manually afterward like any other food item.
+    """
+    existing = FoodItem.objects.filter(
+        owner=user, source=FoodSource.EXTERNAL, external_id=external_id
+    ).first()
+    if existing is not None:
+        return existing
+    return FoodItem.objects.create(
+        owner=user,
+        name=name,
+        brand=brand,
+        source=FoodSource.EXTERNAL,
+        external_id=external_id,
+        calories_per_100g=calories_per_100g,
+        protein_per_100g=protein_per_100g,
+        fat_per_100g=fat_per_100g,
+        carbs_per_100g=carbs_per_100g,
+        is_verified=False,
+    )
 
 
 def create_food_item_with_nutrients(

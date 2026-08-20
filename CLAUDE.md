@@ -570,6 +570,58 @@ later phases, not yet built.
   Playwright/Selenium-style dispatch both work fine; it's specific to how this tooling synthesizes
   events.
 
+**Phase 3 (Open Food Facts integration)**, added on top of Phase 2:
+
+- **Backend proxy, not a direct frontend call to Open Food Facts** — `apps/nutrition/openfoodfacts.py`
+  (`search_products`) is a thin, synchronous `requests`-based client (5s timeout, an
+  identifying `User-Agent`) that calls OFF's classic `cgi/search.pl` search endpoint and normalizes
+  each hit to exactly the same shape as `FoodItem`'s writable macro fields (`external_id`/`name`/
+  `brand`/`calories_per_100g`/`protein_per_100g`/`fat_per_100g`/`carbs_per_100g`) — so a not-yet-
+  imported search result and an already-cached `FoodItem` are indistinguishable to the frontend and
+  to the import endpoint. A product missing a name, barcode, or calorie value is dropped rather than
+  passed through, since `calories_per_100g` is a required non-null column and can't be backfilled
+  from an absent upstream value. Proxying server-side (rather than the frontend calling OFF
+  directly) keeps CORS/API-key concerns off the client and gives one place to add caching/rate-
+  limiting later if needed — neither exists yet, since OFF's public search API has no key
+  requirement and this app's request volume doesn't warrant it.
+- **`OpenFoodFactsError`** is the one exception type the client raises (network failure, timeout, or
+  an unparseable JSON body) — caught in the view and turned into a `502`, distinct from a `200` with
+  an empty `results` list (a real "no products matched"), so the frontend can tell "OFF is down" from
+  "nothing found" and show different copy for each.
+- **Two new `FoodItemViewSet` actions** (`apps/nutrition/views.py`), same "personal action lives as
+  an action on this viewset" pattern the metrics module already uses for dashboard elements/bulk
+  import: `GET /api/food-items/external-search/?q=` (proxies to OFF; a blank `q` returns
+  `{"results": []}` without calling upstream, so an empty search box never triggers a real request)
+  and `POST /api/food-items/import-external/` (validates one selected result via
+  `ExternalFoodItemImportSerializer` and calls `services.import_external_food_item`). Both inherit
+  `FoodItemPermission` unchanged — authenticated-only, no extra `get_permissions()` override needed,
+  since that permission class is already plain ownership/authentication for every method, not
+  role-gated like `MetricTypePermission` was.
+- **`services.import_external_food_item`** creates the cached `FoodItem` with `source=external`,
+  `is_verified=False` (per CLAUDE.md's original "Data source: hybrid" decision), and is idempotent
+  per `(owner, external_id)`: re-importing the same OFF product returns the already-cached row
+  instead of creating a duplicate — selecting the same search result twice means "use that item,"
+  not "add a second copy." Two different users importing the same OFF product each get their own
+  row, same as any other `FoodItem` ownership rule. No `FoodNutrientValue` rows are attached on
+  import — OFF's search response only carries the four macros, not arbitrary micronutrients; a user
+  can add those by hand afterward like any manually-created food item.
+- **`requests` added as a backend dependency** (`pyproject.toml`) — the first outbound-HTTP call this
+  project makes to a third-party API; every other backend dependency so far talks only to
+  Postgres/Redis/MinIO or is a pure-Python library.
+- Frontend: `components/nutrition/external-food-search-dialog.tsx`'s `ExternalFoodSearchDialog` — a
+  `Dialog` with a search box (explicit submit, not live-as-you-type, to avoid spamming the upstream
+  API on every keystroke) and a results table, each row with an "Добавить" (import) button that
+  flips to a disabled "Добавлено" (imported) state once that result has been cached this session —
+  tracked as local `Set<external_id>` state, not derived from the food-item list query, so it stays
+  correct even before that query has refetched. Deliberately **not** wired through TanStack Query for
+  the search itself (plain local state + an explicit `foodItems.externalSearch` call on submit) —
+  a one-off external lookup isn't a cacheable resource worth a query key, same "small dataset, no
+  debounce" reasoning `CLAUDE.md` already documents for the food-item list's own search box.
+  Rendered as a second header button next to `FoodItemDialog`'s "Новый продукт" on
+  `app/[locale]/nutrition/page.tsx` — the existing "Не проверено" (`!item.is_verified`) badge on
+  that page's table already anticipated this phase and needed no change to correctly flag imported-
+  but-unedited rows.
+
 ## Skills policy
 
 - Before starting any UI work, check for and use a project skill dedicated to
@@ -773,10 +825,11 @@ life-controller/
 │   │   │   ├── urls.py
 │   │   │   └── management/commands/
 │   │   │       └── seed_metrics.py    # idempotent baseline MetricTypes (incl. choice options) + FormulaDefinitions
-│   │   └── nutrition/              # NutrientType / FoodItem / FoodNutrientValue / MealEntry (Phases 1-2 — see "Nutrition module")
+│   │   └── nutrition/              # NutrientType / FoodItem / FoodNutrientValue / MealEntry (Phases 1-3 — see "Nutrition module")
 │   │       ├── models.py
 │   │       ├── selectors.py
-│   │       ├── services.py        # nested FoodItem+FoodNutrientValue writes; recompute_daily_nutrition_metrics
+│   │       ├── services.py        # nested FoodItem+FoodNutrientValue writes; recompute_daily_nutrition_metrics; import_external_food_item
+│   │       ├── openfoodfacts.py   # Open Food Facts search proxy client (Phase 3)
 │   │       ├── serializers.py
 │   │       ├── views.py
 │   │       ├── permissions.py
@@ -846,7 +899,8 @@ life-controller/
     │   │   ├── food-item-dialog.tsx         # create AND edit (pass `item`) — same pattern as MetricEntryDialog
     │   │   ├── delete-food-item-button.tsx  # icon button + AlertDialog confirm, per row
     │   │   ├── meal-entry-dialog.tsx        # create AND edit (pass `entry`) — Phase 2
-    │   │   └── delete-meal-entry-button.tsx # icon button + AlertDialog confirm, per row — Phase 2
+    │   │   ├── delete-meal-entry-button.tsx # icon button + AlertDialog confirm, per row — Phase 2
+    │   │   └── external-food-search-dialog.tsx # Open Food Facts search + import into FoodItem — Phase 3
     │   ├── auth-provider.tsx        # current-user context, backed by TanStack Query
     │   ├── query-provider.tsx
     │   ├── theme-provider.tsx
@@ -955,6 +1009,7 @@ Installing a new package or shadcn component works the same way, e.g.
 | Threshold bound lines on charts + time-in-range as a dashboard element (`GET /aggregate/` and `dashboard_element_stats` both gained a `threshold` field — `{lower_bound, upper_bound}` or `null`, resolved from the same `MetricThreshold` fetch each already did for `time_in_range_percent` — and `MetricChart` draws each non-null bound as a red dashed `series.createPriceLine`; new `DashboardElement.show_time_in_range` boolean (migration `0012`), computed via the existing `aggregation.time_in_range_percent` over the same resolved-range points used for max/min/avg, wired into `DashboardElementInputSerializer`'s "at least one `show_*`" validation, `DashboardElementConfigDialog`'s toggle list, and `DashboardElementCard`'s stat row reusing the detail page's existing `statTimeInRange` label) | `feature/dashboard-elements` | Implemented, manually verified end-to-end via browser (seeded a 4.0-6.5 threshold on the blood-sugar metric type with 6 entries spanning in- and out-of-range values; confirmed via direct API checks that both `/aggregate/` and `/api/dashboard-elements/` return the correct `threshold` object and `time_in_range_percent` matching 5/6 in-range = 83.3%; enabled chart + time-in-range on the dashboard-element config dialog, saved, and confirmed the dashboard block renders the time-in-range stat; no console errors from `createPriceLine`); backend: 198/198 tests passing incl. 5 new (`test_time_in_range_only_present_when_show_time_in_range_true`, `test_time_in_range_is_null_without_a_configured_threshold`, `test_chart_includes_threshold_for_bound_lines`, `test_saving_show_time_in_range_only_is_accepted` in `test_dashboard_elements.py`, plus a `threshold`-field assertion in `test_aggregate_api.py`), `ruff check .` clean on every file this pass touched; frontend: `eslint`/`tsc` clean |
 | Nutrition module Phase 1 — food item core (new `apps/nutrition` Django app; `NutrientType` catalog, role-gated like `MetricType`, seeded via `seed_nutrients` with the usual vitamins/minerals + sub-macro breakdown nutrients; `FoodItem` — ownership-based, not shared, fixed `calories`/`protein`/`fat`/`carbs` Decimal columns + a `FoodNutrientValue` join table for arbitrary micronutrients, `source`/`external_id`/`is_verified` present on the model but read-only via the API this phase (own/verified only — external-search import is a later phase); `GET/POST/PATCH/DELETE /api/food-items/` incl. `?search=` by name, `GET /api/nutrient-types/`; frontend `FoodItemDialog` create+edit incl. a nutrient-value row editor, `DeleteFoodItemButton`, `/nutrition` list/search page, new sidebar "Питание" group) | `feature/nutrition-food-items` | Implemented, manually verified end-to-end via browser (created "Куриная грудка" with macros + a Vitamin C value, edited its calories, searched by substring match and by a non-matching term, deleted it — each step reflected correctly in the table); backend: 211/211 tests passing incl. 13 new for nutrition (`test_nutrient_types.py`, `test_food_items.py`), `ruff check .` clean on every file this pass touched (pre-existing `E501` errors in untouched metrics test files predate this branch); frontend: `eslint`/`tsc --noEmit` clean. `other_user` fixture promoted from `tests/metrics/conftest.py` to the shared root `tests/conftest.py` now that a second test package needs it. Recipes, meal planning, and the Open Food Facts integration are later phases, not yet built. |
 | Nutrition module Phase 2 — meal logging (`MealEntry` — ownership-based, `food_item` required FK (`recipe` not wired up until Phase 4), per-entry `calories`/`protein`/`fat`/`carbs` computed from the food item rather than stored; `GET/POST/PATCH/DELETE /api/meal-entries/` incl. `?date=` filter; daily calorie/macro totals exposed through the *existing* formula-metric engine by materializing them as ordinary `MetricEntry` rows — `services.recompute_daily_nutrition_metrics`, called on every `MealEntry` create/update/delete — onto four new non-computed `MetricType`s seeded by `seed_nutrition_metrics`, so they get charts/timeframes/dashboard elements with zero changes to `apps.metrics`; a further computed `MetricType`+`FormulaDefinition` "% дневной нормы калорий" compares daily calories against the existing TDEE formula using only the engine's existing `/`/`*` nodes; frontend `MealEntryDialog` create+edit incl. a food-item picker and a `defaultDate` seed, `DeleteMealEntryButton`, `/nutrition/log` food-diary page with a date picker, client-side-summed daily-total `SummaryStat` tiles, and an entry table; sidebar gained "Дневник питания" above "Продукты") | `feature/nutrition-meal-logging` | Implemented, manually verified end-to-end via browser (logged a 150g chicken-breast breakfast, confirmed the diary's totals and per-entry calories matched the expected math; edited the quantity to 200g and confirmed both the diary and the materialized `MetricEntry` recomputed; deleted the entry and confirmed both the diary and the materialized entry cleared instead of showing a stale zero; the new "Калории (день)" metric type rendered correctly on its own detail page using the *unmodified* chart/summary UI, and — after configuring a dashboard element for it through the *unmodified* `DashboardElementConfigDialog` — on the dashboard itself; the seeded "% дневной нормы калорий" formula evaluated a real percentage against the account's existing TDEE data); backend: 223/223 tests passing incl. 12 new for meal entries/daily-total materialization, `ruff check .` clean on every file this pass touched; frontend: `eslint`/`tsc --noEmit` clean. Known limitation documented above: the four daily-total metric types aren't `is_computed` (a materialization constraint, not an oversight), so nothing currently stops a manual `MetricEntry` against them — self-heals on the next meal edit for that day, but not actually prevented. |
+| Nutrition module Phase 3 — Open Food Facts integration (`apps/nutrition/openfoodfacts.py`'s `search_products` proxies OFF's `cgi/search.pl` search endpoint server-side and normalizes each hit to `FoodItem`'s writable macro-field shape, dropping any product missing a name/barcode/calorie value; `OpenFoodFactsError` distinguishes "upstream failed" (502) from "nothing matched" (200, empty `results`); two new ownership-scoped `FoodItemViewSet` actions, `GET .../external-search/?q=` and `POST .../import-external/`, same "personal action on this viewset" pattern as dashboard elements/bulk import; `services.import_external_food_item` caches a selected result as `source=external, is_verified=False`, idempotent per `(owner, external_id)` so re-selecting the same product doesn't duplicate it; `requests` added as the first outbound-HTTP backend dependency; frontend `ExternalFoodSearchDialog` — explicit-submit search (no live-as-you-type), a results table with a per-row Добавить/Добавлено import button tracked via local state, rendered as a second header button next to "Новый продукт" on `/nutrition`) | `feature/nutrition-off-integration` | Implemented; backend: 236/236 tests passing incl. 12 new in `test_external_food_search.py` (OFF-client parsing unit tests with `requests.get` mocked, view tests for blank-query/success/502 paths, import idempotency and per-user isolation, invalid-payload rejection) — caught and fixed a real test bug where `authenticated_client`/`api_client` resolve to the same `APIClient` instance so re-authenticating one as a second user silently flipped both; `ruff check .` clean on every file this pass touched (pre-existing unrelated `E501`s in untouched `tests/metrics/` predate this branch); frontend: `eslint`/`tsc --noEmit` clean; no new migrations (Phase 1 already added `source`/`external_id`/`is_verified` to `FoodItem`, just unused until now). Manually verified: the OFF client itself, called directly, correctly fetched and normalized 19 real "Nutella" results including accurate macros; the dialog's error path was confirmed live end-to-end (search → 502 from a real transient OFF outage → correct Russian "temporarily unavailable" copy rendered) — happy-path import-button click could not be re-confirmed live in the same session since OFF's public search API began rate-limiting (503) after repeated test calls; the 502-vs-empty-results distinction and the parsing/idempotency logic are covered by the passing test suite regardless. **New dev-loop quirk found this pass**: adding a backend dependency (`requests`) via `uv add` and rebuilding the image was not enough for the running container to see it — `docker-compose.yml`'s `backend_venv` named volume (`/app/.venv`) persists across container recreation and is only populated from a fresh image on its *first* mount, so an already-existing volume keeps serving the old venv indefinitely regardless of how many times the image is rebuilt. Fixed by removing the stale volume (`docker volume rm life-contoller_backend_venv`) before recreating the containers. Worth trying this before assuming a new backend dependency "isn't installing" — same family of issue as the documented Granian-reload and Turbopack-HMR staleness quirks, but at the dependency layer instead of the source layer. |
 
 `MetricEntry` and `MetricThreshold` are **ownership-based**, not admin-gated: any authenticated
 user creates/edits/deletes their own entries and thresholds; only `MetricType` definitions and
@@ -963,5 +1018,5 @@ correction partway through the dashboards work, since the original all-admin-gat
 rule made no sense for a personal tracking app once users other than the admin exist.
 
 No other feature modules (workouts, finances) have been started yet; the nutrition module is under
-way (Phases 1-2 above) per the phased plan in its implementation prompt — Recipes, meal planning,
-and the Open Food Facts integration remain.
+way (Phases 1-3 above) per the phased plan in its implementation prompt — Recipes, meal planning,
+and cost-field UI remain (Phases 4-6).
