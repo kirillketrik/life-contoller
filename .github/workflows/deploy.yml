@@ -70,6 +70,7 @@ jobs:
       - name: Build and restart production services
         env:
           DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          ADMIN_BOOTSTRAP_PASSWORD: ${{ secrets.ADMIN_BOOTSTRAP_PASSWORD }}
         run: |
           ssh -i ~/.ssh/deploy_key -o BatchMode=yes "$DEPLOY_USER@109.235.65.91" "bash -s" <<REMOTE
           set -eu
@@ -80,13 +81,21 @@ jobs:
           rm "/tmp/life-controller-${GITHUB_SHA}.tar.gz"
           cd "\$deploy_dir"
           docker compose --env-file .env -f compose.prod.yml up -d --build --remove-orphans
+          ready=0
           for attempt in \$(seq 1 30); do
             if curl -fsS http://127.0.0.1:3000/ >/dev/null && curl -fsS -H 'Host: 109.235.65.91' http://127.0.0.1:8000/admin/login/ >/dev/null; then
-              echo "Frontend and backend are responding locally."
-              exit 0
+              ready=1
+              break
             fi
             sleep 2
           done
+          if [ "\$ready" -eq 1 ]; then
+            echo "Frontend and backend are responding locally."
+            if [ -n "$ADMIN_BOOTSTRAP_PASSWORD" ]; then
+              printf '%s' "$ADMIN_BOOTSTRAP_PASSWORD" | docker compose --env-file .env -f compose.prod.yml exec -T backend python manage.py shell -c "from django.contrib.auth import get_user_model; import sys; User=get_user_model(); admin=User.objects.filter(is_superuser=True).order_by('id').first(); print('ADMIN_EXISTS:'+admin.get_username() if admin else ('ADMIN_CONFLICT: username admin is already used by a non-admin account' if User.objects.filter(username='admin').exists() else 'ADMIN_CREATED:'+User.objects.create_superuser('admin','',sys.stdin.read()).get_username()))"
+            fi
+            exit 0
+          fi
           docker compose --env-file .env -f compose.prod.yml ps
           docker compose --env-file .env -f compose.prod.yml logs --tail=60 frontend backend
           exit 1
