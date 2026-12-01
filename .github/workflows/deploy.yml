@@ -81,7 +81,7 @@ jobs:
           cd "\$deploy_dir"
           docker compose --env-file .env -f compose.prod.yml up -d --build --remove-orphans
           for attempt in \$(seq 1 30); do
-            if curl -fsS http://127.0.0.1:3000/ >/dev/null && curl -fsS http://127.0.0.1:8000/admin/login/ >/dev/null; then
+            if curl -fsS http://127.0.0.1:3000/ >/dev/null && curl -fsS -H 'Host: 109.235.65.91' http://127.0.0.1:8000/admin/login/ >/dev/null; then
               echo "Frontend and backend are responding locally."
               exit 0
             fi
