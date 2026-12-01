@@ -71,5 +71,23 @@ jobs:
         env:
           DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
         run: |
-          ssh -i ~/.ssh/deploy_key -o BatchMode=yes "$DEPLOY_USER@109.235.65.91" \
-            "mkdir -p /opt/life-controller && if [ ! -f /opt/life-controller/.env ]; then install -m 600 /tmp/life-controller-${GITHUB_SHA}.env /opt/life-controller/.env; fi && rm -f /tmp/life-controller-${GITHUB_SHA}.env && tar -xzf /tmp/life-controller-${GITHUB_SHA}.tar.gz -C /opt/life-controller && rm /tmp/life-controller-${GITHUB_SHA}.tar.gz && cd /opt/life-controller && docker compose --env-file .env -f compose.prod.yml up -d --build --remove-orphans"
+          ssh -i ~/.ssh/deploy_key -o BatchMode=yes "$DEPLOY_USER@109.235.65.91" "bash -s" <<REMOTE
+          set -eu
+          deploy_dir=/opt/life-controller
+          if [ ! -f "\$deploy_dir/.env" ]; then install -m 600 "/tmp/life-controller-${GITHUB_SHA}.env" "\$deploy_dir/.env"; fi
+          rm -f "/tmp/life-controller-${GITHUB_SHA}.env"
+          tar -xzf "/tmp/life-controller-${GITHUB_SHA}.tar.gz" -C "\$deploy_dir"
+          rm "/tmp/life-controller-${GITHUB_SHA}.tar.gz"
+          cd "\$deploy_dir"
+          docker compose --env-file .env -f compose.prod.yml up -d --build --remove-orphans
+          for attempt in \$(seq 1 30); do
+            if curl -fsS http://127.0.0.1:3000/ >/dev/null && curl -fsS http://127.0.0.1:8000/admin/login/ >/dev/null; then
+              echo "Frontend and backend are responding locally."
+              exit 0
+            fi
+            sleep 2
+          done
+          docker compose --env-file .env -f compose.prod.yml ps
+          docker compose --env-file .env -f compose.prod.yml logs --tail=60 frontend backend
+          exit 1
+          REMOTE
