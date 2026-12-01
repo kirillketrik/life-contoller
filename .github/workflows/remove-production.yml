@@ -46,13 +46,9 @@ jobs:
           docker network ls -q --filter label=com.docker.compose.project=life-controller | xargs -r docker network rm
           docker image ls -q --filter label=com.docker.compose.project=life-controller | sort -u | xargs -r docker image rm -f
           cd /
-          rm -rf -- /opt/life-controller
-          rm -f /tmp/life-controller-*.tar.gz /tmp/life-controller-*.env
-          if id life-controller-deploy >/dev/null 2>&1; then
-            docker rm -f life-controller-account-removal >/dev/null 2>&1 || true
-            docker run -d --rm --name life-controller-account-removal --entrypoint /bin/sh -v /:/host postgres:16-alpine -c 'sleep 10; chroot /host /usr/sbin/userdel -r life-controller-deploy' >/dev/null
-          fi
-          echo "Application resources removed. The dedicated SSH account is scheduled for removal after this session closes."
+          docker rm -f life-controller-final-cleanup >/dev/null 2>&1 || true
+          docker run -d --rm --name life-controller-final-cleanup --entrypoint /bin/sh -v /:/host postgres:16-alpine -c 'sleep 10; chroot /host /bin/bash -c "rm -rf -- /opt/life-controller && rm -f /tmp/life-controller-*.tar.gz /tmp/life-controller-*.env && /usr/sbin/userdel -r life-controller-deploy"' >/dev/null
+          echo "Application resources removed. The project directory and dedicated SSH account will be removed after this session closes."
           REMOTE
           sleep 15
           for url in http://109.235.65.91:3000/ http://109.235.65.91:8000/admin/login/; do
