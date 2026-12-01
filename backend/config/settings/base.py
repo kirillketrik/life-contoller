@@ -117,20 +117,12 @@ CELERY_TIMEZONE = TIME_ZONE
 # Central "admin role" group name used by apps.core.permissions.PermissionService.
 ADMIN_ROLE_GROUP = "admin"
 
-# Media storage — MinIO (S3-compatible), wired up ahead of need (no model uses
-# a FileField/ImageField yet) so future features (e.g. attaching a photo to a
-# metric entry) don't require infra changes.
-AWS_ACCESS_KEY_ID = env("MINIO_ROOT_USER", default="life_controller")
-AWS_SECRET_ACCESS_KEY = env("MINIO_ROOT_PASSWORD", default="life_controller_minio")
-AWS_STORAGE_BUCKET_NAME = env("MINIO_BUCKET", default="life-controller-media")
-AWS_S3_ENDPOINT_URL = env("MINIO_ENDPOINT_URL", default="http://minio:9000")
-AWS_S3_CUSTOM_DOMAIN = env("MINIO_PUBLIC_URL", default=None)
-AWS_S3_USE_SSL = env.bool("MINIO_USE_SSL", default=False)
-AWS_S3_ADDRESSING_STYLE = "path"
-AWS_DEFAULT_ACL = None
-AWS_QUERYSTRING_AUTH = False
+# No model uses a FileField/ImageField yet. Keep media on a persistent volume
+# until an actively maintained S3-compatible service is configured.
+MEDIA_URL = "/media/"
+MEDIA_ROOT = BASE_DIR / "media"
 
 STORAGES = {
-    "default": {"BACKEND": "storages.backends.s3.S3Storage"},
+    "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
     "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"},
 }

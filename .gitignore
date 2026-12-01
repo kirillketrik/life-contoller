@@ -12,6 +12,7 @@ backend/**/__pycache__/
 backend/*.egg-info/
 backend/db.sqlite3
 backend/staticfiles/
+backend/media/
 backend/.pytest_cache/
 backend/.ruff_cache/
 

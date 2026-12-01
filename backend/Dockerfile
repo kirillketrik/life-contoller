@@ -20,6 +20,7 @@ RUN apt-get update \
     && useradd --system --gid app --home-dir /app app
 COPY --from=builder /app/.venv /app/.venv
 COPY --chown=app:app . /app
+RUN mkdir -p /app/media && chown app:app /app/media
 USER app
 EXPOSE 8000
 ENTRYPOINT ["sh", "/app/docker-entrypoint.sh"]

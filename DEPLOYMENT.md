@@ -1,6 +1,6 @@
 # Production deployment
 
-The production stack is in `compose.prod.yml`. PostgreSQL, Redis, and MinIO data live in Docker volumes. Only the web app and API ports are published. The frontend uses Next.js standalone output, and the backend copies only its locked runtime environment into the final image.
+The production stack is in `compose.prod.yml`. PostgreSQL, Redis, and uploaded files live in Docker volumes. Only the web app and API ports are published. The frontend uses Next.js standalone output, and the backend copies only its locked runtime environment into the final image. No current model uses S3 object storage; media uses Django's local filesystem storage.
 
 ## First server setup
 

@@ -26,33 +26,6 @@ services:
       timeout: 3s
       retries: 5
 
-  minio:
-    image: minio/minio:latest
-    restart: unless-stopped
-    command: server /data --console-address ":9001"
-    environment:
-      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?Set MINIO_ROOT_USER in .env}
-      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?Set MINIO_ROOT_PASSWORD in .env}
-    volumes:
-      - minio_data:/data
-
-  minio-init:
-    image: minio/mc:latest
-    restart: "no"
-    depends_on:
-      - minio
-    environment:
-      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?Set MINIO_ROOT_USER in .env}
-      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?Set MINIO_ROOT_PASSWORD in .env}
-      MINIO_BUCKET: ${MINIO_BUCKET:?Set MINIO_BUCKET in .env}
-    entrypoint:
-      - /bin/sh
-      - -c
-      - >-
-        until mc alias set local http://minio:9000 "$${MINIO_ROOT_USER}" "$${MINIO_ROOT_PASSWORD}";
-        do sleep 2; done;
-        mc mb --ignore-existing "local/$${MINIO_BUCKET}"
-
   backend:
     build:
       context: ./backend
@@ -63,13 +36,13 @@ services:
       DJANGO_DEBUG: "False"
     ports:
       - "${BACKEND_PORT:-8000}:8000"
+    volumes:
+      - media_data:/app/media
     depends_on:
       db:
         condition: service_healthy
       redis:
         condition: service_healthy
-      minio-init:
-        condition: service_completed_successfully
 
   celery-worker:
     build:
@@ -81,6 +54,8 @@ services:
       DJANGO_DEBUG: "False"
     entrypoint: []
     command: ["celery", "-A", "config", "worker", "--loglevel=info"]
+    volumes:
+      - media_data:/app/media
     depends_on:
       db:
         condition: service_healthy
@@ -99,4 +74,4 @@ services:
 volumes:
   postgres_data:
   redis_data:
-  minio_data:
+  media_data:
