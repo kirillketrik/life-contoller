@@ -556,6 +556,25 @@ export const createRecipeSchema = z.object({
 });
 export type CreateRecipeInput = z.infer<typeof createRecipeSchema>;
 
+/** Shape of one Open Food Facts search result — identical to the writable
+ * subset of `foodItemSchema`'s macro fields, since the backend normalizes a
+ * search result and an import payload to the same shape (see
+ * `apps.nutrition.openfoodfacts.search_products`). */
+export const externalFoodItemSchema = z.object({
+  external_id: z.string(),
+  name: z.string(),
+  brand: z.string(),
+  calories_per_100g: decimalStringSchema,
+  protein_per_100g: decimalStringSchema,
+  fat_per_100g: decimalStringSchema,
+  carbs_per_100g: decimalStringSchema,
+});
+export type ExternalFoodItem = z.infer<typeof externalFoodItemSchema>;
+
+export const externalFoodSearchResponseSchema = z.object({
+  results: z.array(externalFoodItemSchema),
+});
+
 export const mealTypeSchema = z.enum(["breakfast", "lunch", "dinner", "snack"]);
 export type MealType = z.infer<typeof mealTypeSchema>;
 

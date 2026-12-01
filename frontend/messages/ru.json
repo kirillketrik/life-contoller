@@ -382,6 +382,26 @@
     "deleted": "Продукт удалён",
     "deleteFailed": "Не удалось удалить продукт"
   },
+  "externalFoodSearch": {
+    "trigger": "Найти в Open Food Facts",
+    "title": "Поиск в Open Food Facts",
+    "description": "Найдите продукт во внешней базе и добавьте его в свой список.",
+    "searchPlaceholder": "Название продукта...",
+    "search": "Найти",
+    "searching": "Поиск...",
+    "searchFailed": "Не удалось выполнить поиск",
+    "noResults": "Ничего не найдено.",
+    "nameHeader": "Название",
+    "brandHeader": "Бренд",
+    "caloriesHeader": "Калории",
+    "proteinHeader": "Белки",
+    "fatHeader": "Жиры",
+    "carbsHeader": "Углеводы",
+    "actionsHeader": "Действия",
+    "import": "Добавить",
+    "imported": "Добавлено",
+    "importFailed": "Не удалось добавить продукт"
+  },
   "mealType": {
     "breakfast": "Завтрак",
     "lunch": "Обед",

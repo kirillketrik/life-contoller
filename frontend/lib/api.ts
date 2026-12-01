@@ -25,6 +25,8 @@ import {
   type DashboardSummary,
   dashboardSummarySchema,
   type DuplicateMealPlanDayInput,
+  type ExternalFoodItem,
+  externalFoodSearchResponseSchema,
   type FoodItem,
   foodItemSchema,
   type FormulaDefinition,
@@ -280,6 +282,16 @@ export const foodItems = {
       body: JSON.stringify(data),
     }),
   delete: (id: number) => requestVoid(`/api/food-items/${id}/`, { method: "DELETE" }),
+  externalSearch: (query: string): Promise<{ results: ExternalFoodItem[] }> =>
+    request(
+      externalFoodSearchResponseSchema,
+      `/api/food-items/external-search/?q=${encodeURIComponent(query)}`,
+    ),
+  importExternal: (data: ExternalFoodItem): Promise<FoodItem> =>
+    request(foodItemSchema, "/api/food-items/import-external/", {
+      method: "POST",
+      body: JSON.stringify(data),
+    }),
 };
 
 export const recipes = {
