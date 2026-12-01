@@ -12,6 +12,7 @@ COPY . .
 ARG NEXT_PUBLIC_API_URL=http://localhost:8000
 ENV NEXT_PUBLIC_API_URL=${NEXT_PUBLIC_API_URL}
 RUN pnpm build
+RUN node scripts/prepare-standalone.mjs
 
 FROM node:22-alpine AS runner
 ENV NODE_ENV=production \
