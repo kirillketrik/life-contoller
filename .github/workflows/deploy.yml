@@ -5,12 +5,19 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      decommission:
+        description: Remove this application's production deployment and its data from the server
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
 
 jobs:
   ci:
+    if: ${{ github.event_name != 'workflow_dispatch' || !inputs.decommission }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -38,7 +45,7 @@ jobs:
         run: pnpm install --frozen-lockfile && pnpm build
 
   deploy:
-    if: github.event_name != 'pull_request'
+    if: ${{ github.event_name == 'workflow_dispatch' && !inputs.decommission }}
     needs: ci
     runs-on: ubuntu-latest
     steps:
@@ -96,3 +103,55 @@ jobs:
           docker compose --env-file .env -f compose.prod.yml logs --tail=60 frontend backend
           exit 1
           REMOTE
+
+  decommission:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.decommission }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Configure SSH
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          test -n "$DEPLOY_SSH_KEY" || (echo "Missing DEPLOY_SSH_KEY" && exit 1)
+          test -n "$DEPLOY_KNOWN_HOSTS" || (echo "Missing DEPLOY_KNOWN_HOSTS" && exit 1)
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+      - name: Remove production deployment and data
+        env:
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+        run: |
+          test -n "$DEPLOY_USER" || (echo "Missing DEPLOY_USER" && exit 1)
+          ssh -i ~/.ssh/deploy_key -o BatchMode=yes "$DEPLOY_USER@109.235.65.91" "bash -s" <<'REMOTE'
+          set -eu
+          deploy_dir=/opt/life-controller
+          if [ -f "$deploy_dir/compose.prod.yml" ] && [ -f "$deploy_dir/.env" ]; then
+            cd "$deploy_dir"
+            docker compose --env-file .env -f compose.prod.yml down --volumes --rmi local --remove-orphans
+          else
+            echo "No complete life-controller Compose deployment found."
+          fi
+          cd /
+          rm -rf -- /opt/life-controller
+          rm -f /tmp/life-controller-*.tar.gz /tmp/life-controller-*.env
+          if id life-controller-deploy >/dev/null 2>&1; then
+            docker rm -f life-controller-account-removal >/dev/null 2>&1 || true
+            docker run -d --rm --name life-controller-account-removal --entrypoint /bin/sh -v /:/host postgres:16-alpine -c 'sleep 10; chroot /host /usr/sbin/userdel -r life-controller-deploy' >/dev/null
+          fi
+          echo "Removed application resources. The dedicated SSH account will be removed after this session closes."
+          REMOTE
+          sleep 15
+          for url in http://109.235.65.91:3000/ http://109.235.65.91:8000/admin/login/; do
+            if curl -fsS --max-time 8 "$url" >/dev/null; then
+              echo "Application endpoint is still responding: $url" >&2
+              exit 1
+            fi
+          done
+          if ssh -i ~/.ssh/deploy_key -o BatchMode=yes -o ConnectTimeout=8 "$DEPLOY_USER@109.235.65.91" true; then
+            echo "The dedicated deploy account still accepts SSH." >&2
+            exit 1
+          fi
+          echo "Application endpoints and deploy account are no longer reachable."
